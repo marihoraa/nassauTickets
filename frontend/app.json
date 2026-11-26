@@ -1,0 +1,23 @@
+{
+  "expo": {
+    "name": "nassauTickets",
+    "slug": "nassautickets",
+    "version": "2.0.0",
+    "orientation": "default",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "br.uninassau.nassautickets"
+    },
+    "android": {
+      "package": "br.uninassau.nassautickets",
+      "adaptiveIcon": {
+        "backgroundColor": "#062647"
+      }
+    },
+    "web": {
+      "bundler": "metro"
+    }
+  }
+}

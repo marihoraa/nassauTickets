@@ -1,0 +1,11 @@
+{
+  "name": "nassautickets",
+  "version": "2.1.0",
+  "private": true,
+  "description": "Sistema de Controle de Atendimento para Laboratório de Análises Clínicas (Python + React Native)",
+  "scripts": {
+    "setup": "python start.py --setup",
+    "dev": "python start.py",
+    "dev:mobile": "python start.py --mobile"
+  }
+}
