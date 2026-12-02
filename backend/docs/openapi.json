@@ -1,0 +1,963 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "nassauTickets API — Controle de Atendimento Laboratorial",
+    "version": "1.0.0",
+    "description": "API REST versionada (v1) do Sistema de Controle de Atendimento para Laboratório de Análises Clínicas. Implementa emissão anônima (LGPD), numeração YYMMDD-PPSQ, alternância [SP] -> [SE|SG], máquina de estados de 7 estados, tratamento de concorrência, relatórios diários/mensais, auditoria, recuperação de desastres com reconciliação pós-queda e backup.",
+    "license": {
+      "name": "MIT"
+    }
+  },
+  "servers": [
+    {
+      "url": "http://localhost:5000",
+      "description": "Servidor Local (Flask)"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "BearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "HMAC-SHA256 Token",
+        "description": "Token obtido via POST /api/v1/auth/login (obrigatório para AA e Gestor)."
+      }
+    },
+    "schemas": {
+      "ErrorResponse": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "requestId": {
+            "type": "string"
+          }
+        }
+      },
+      "AudioAnnouncement": {
+        "type": "object",
+        "properties": {
+          "priority": {
+            "type": "string",
+            "enum": [
+              "SP",
+              "SE",
+              "SG"
+            ]
+          },
+          "priorityLabel": {
+            "type": "string"
+          },
+          "sequence": {
+            "type": "string",
+            "example": "001"
+          },
+          "deskNumber": {
+            "type": "integer",
+            "example": 2
+          },
+          "deskLabel": {
+            "type": "string",
+            "example": "Guichê 02"
+          },
+          "isLastCall": {
+            "type": "boolean"
+          },
+          "prefix": {
+            "type": "string",
+            "nullable": true,
+            "example": "Última chamada"
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      },
+      "Ticket": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string",
+            "example": "261126-SP001"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "SP",
+              "SE",
+              "SG"
+            ]
+          },
+          "sequence": {
+            "type": "integer"
+          },
+          "dateKey": {
+            "type": "string",
+            "example": "261126"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "EMITIDA",
+              "AGUARDANDO",
+              "CHAMADA",
+              "CHAMADA_NOVAMENTE",
+              "EM_ATENDIMENTO",
+              "ATENDIDA",
+              "NÃO_COMPARECEU"
+            ]
+          },
+          "issuedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "firstCalledAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "secondCalledAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "finishedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "durationSeconds": {
+            "type": "integer",
+            "nullable": true
+          },
+          "waitSeconds": {
+            "type": "integer",
+            "nullable": true
+          },
+          "deskNumber": {
+            "type": "integer",
+            "nullable": true
+          },
+          "attendantId": {
+            "type": "string",
+            "nullable": true
+          },
+          "attendantName": {
+            "type": "string",
+            "nullable": true
+          },
+          "discarded": {
+            "type": "boolean"
+          },
+          "reconciledFromOutage": {
+            "type": "boolean"
+          },
+          "stateHistory": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "Observabilidade",
+      "description": "Health check e métricas operacionais"
+    },
+    {
+      "name": "Autenticação",
+      "description": "Login exclusivo para AA e Gestor"
+    },
+    {
+      "name": "Totem & Painel (Público)",
+      "description": "Emissão anônima (LGPD) e painel das 5 últimas chamadas"
+    },
+    {
+      "name": "Atendimento (AA)",
+      "description": "Chamada, rechamada, início, finalização e ausência"
+    },
+    {
+      "name": "Relatórios & Auditoria (Gestor)",
+      "description": "Relatórios diários e mensais, TM, desempenho e auditoria"
+    },
+    {
+      "name": "Administração & Contingência (Gestor)",
+      "description": "Cadastros, expediente, backup e recuperação pós-queda"
+    },
+    {
+      "name": "Simulação (Gestor)",
+      "description": "Demonstração de TM estatístico, 5% de abandono e concorrência"
+    }
+  ],
+  "paths": {
+    "/api/v1/health": {
+      "get": {
+        "tags": [
+          "Observabilidade"
+        ],
+        "summary": "Health check da API e banco de dados",
+        "responses": {
+          "200": {
+            "description": "Serviço e banco operacionais"
+          },
+          "503": {
+            "description": "Servidor ou banco indisponível"
+          }
+        }
+      }
+    },
+    "/api/v1/metrics": {
+      "get": {
+        "tags": [
+          "Observabilidade"
+        ],
+        "summary": "Métricas operacionais (requests, latência média, erros e tamanho da fila)",
+        "responses": {
+          "200": {
+            "description": "Snapshot de métricas"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/login": {
+      "post": {
+        "tags": [
+          "Autenticação"
+        ],
+        "summary": "Autenticação de Atendente (AA) ou Gestor",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "email",
+                  "password"
+                ],
+                "properties": {
+                  "email": {
+                    "type": "string",
+                    "example": "gestor@nassautickets.com"
+                  },
+                  "password": {
+                    "type": "string",
+                    "example": "gestor123"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Token Bearer e dados do usuário"
+          },
+          "401": {
+            "description": "Credenciais inválidas"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/me": {
+      "get": {
+        "tags": [
+          "Autenticação"
+        ],
+        "summary": "Retorna dados do usuário autenticado",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Perfil autenticado"
+          },
+          "401": {
+            "description": "Não autenticado"
+          }
+        }
+      }
+    },
+    "/api/v1/tickets": {
+      "post": {
+        "tags": [
+          "Totem & Painel (Público)"
+        ],
+        "summary": "Emite nova senha anonimamente no Totem (SP, SE ou SG)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "type"
+                ],
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "SP",
+                      "SE",
+                      "SG"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Senha emitida no padrão YYMMDD-PPSQ"
+          },
+          "400": {
+            "description": "Tipo inválido"
+          },
+          "403": {
+            "description": "Fora do horário de expediente (07h–17h)"
+          }
+        }
+      }
+    },
+    "/api/v1/tickets/panel": {
+      "get": {
+        "tags": [
+          "Totem & Painel (Público)"
+        ],
+        "summary": "Retorna as 5 últimas senhas chamadas (nunca a próxima), com payload de áudio",
+        "responses": {
+          "200": {
+            "description": "Estado atual do painel TV"
+          }
+        }
+      }
+    },
+    "/api/v1/tickets/call-next": {
+      "post": {
+        "tags": [
+          "Atendimento (AA)"
+        ],
+        "summary": "Chama próxima senha respeitando [SP] -> [SE|SG] e controle de concorrência",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Chave idempotente opcional para evitar chamadas duplicadas em retries de rede."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "deskNumber": {
+                    "type": "integer",
+                    "example": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Senha atribuída + objeto audioAnnouncement"
+          },
+          "403": {
+            "description": "Expediente encerrado"
+          },
+          "409": {
+            "description": "Guichê já ocupado"
+          }
+        }
+      }
+    },
+    "/api/v1/tickets/{ticket_id}/recall": {
+      "post": {
+        "tags": [
+          "Atendimento (AA)"
+        ],
+        "summary": "Chamar Novamente — transita CHAMADA -> CHAMADA_NOVAMENTE com flag 'Última chamada'",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "ticket_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Segunda chamada registrada + audioAnnouncement"
+          },
+          "409": {
+            "description": "Transição inválida"
+          }
+        }
+      }
+    },
+    "/api/v1/tickets/{ticket_id}/start": {
+      "post": {
+        "tags": [
+          "Atendimento (AA)"
+        ],
+        "summary": "Inicia atendimento (CHAMADA / CHAMADA_NOVAMENTE -> EM_ATENDIMENTO)",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "ticket_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Atendimento iniciado"
+          },
+          "409": {
+            "description": "Transição inválida"
+          }
+        }
+      }
+    },
+    "/api/v1/tickets/{ticket_id}/finish": {
+      "post": {
+        "tags": [
+          "Atendimento (AA)"
+        ],
+        "summary": "Finaliza atendimento (EM_ATENDIMENTO -> ATENDIDA)",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "ticket_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "simulateTm": {
+                    "type": "boolean",
+                    "default": false
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Atendimento encerrado"
+          },
+          "409": {
+            "description": "Transição inválida"
+          }
+        }
+      }
+    },
+    "/api/v1/tickets/{ticket_id}/no-show": {
+      "post": {
+        "tags": [
+          "Atendimento (AA)"
+        ],
+        "summary": "Registra abandono após 2 chamadas (CHAMADA_NOVAMENTE -> NÃO_COMPARECEU)",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "ticket_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ausência registrada"
+          },
+          "409": {
+            "description": "Transição inválida"
+          }
+        }
+      }
+    },
+    "/api/v1/tickets/reconcile-outage": {
+      "post": {
+        "tags": [
+          "Administração & Contingência (Gestor)"
+        ],
+        "summary": "Reconcilia no banco emissões offline e retira da fila senhas chamadas durante queda do banco",
+        "responses": {
+          "200": {
+            "description": "Resumo da reconciliação idempotente"
+          }
+        }
+      }
+    },
+    "/api/v1/reports/summary": {
+      "get": {
+        "tags": [
+          "Relatórios & Auditoria (Gestor)"
+        ],
+        "summary": "Relatório quantitativo geral e por tipo (diário ou mensal)",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "period",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "daily",
+                "monthly"
+              ],
+              "default": "daily"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Consolidado quantitativo, TM, TME, guichês e atendentes"
+          }
+        }
+      }
+    },
+    "/api/v1/reports/tm": {
+      "get": {
+        "tags": [
+          "Relatórios & Auditoria (Gestor)"
+        ],
+        "summary": "Relatório de Tempo Médio de Atendimento (TM) e Espera (TME)",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "period",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "daily",
+                "monthly"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Indicadores de TM e SLA por prioridade"
+          }
+        }
+      }
+    },
+    "/api/v1/reports/performance": {
+      "get": {
+        "tags": [
+          "Relatórios & Auditoria (Gestor)"
+        ],
+        "summary": "Indicadores de desempenho (espera, atendimento, taxa de abandono, por guichê e por atendente)",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "period",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "daily",
+                "monthly"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Indicadores de desempenho"
+          }
+        }
+      }
+    },
+    "/api/v1/reports/detailed": {
+      "get": {
+        "tags": [
+          "Relatórios & Auditoria (Gestor)"
+        ],
+        "summary": "Relatório detalhado por senha (campos de atendimento e guichê em branco quando não atendida)",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "period",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "daily",
+                "monthly"
+              ]
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ALL",
+                "SP",
+                "SE",
+                "SG"
+              ]
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Lista detalhada de senhas"
+          }
+        }
+      }
+    },
+    "/api/v1/reports/audit": {
+      "get": {
+        "tags": [
+          "Relatórios & Auditoria (Gestor)"
+        ],
+        "summary": "Relatório de auditoria (AA, guichê, senha, 1ª chamada, 2ª chamada, início e fim)",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "period",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "daily",
+                "monthly"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Registros de auditoria"
+          }
+        }
+      }
+    },
+    "/api/v1/reports/reconciliations": {
+      "get": {
+        "tags": [
+          "Relatórios & Auditoria (Gestor)"
+        ],
+        "summary": "Histórico de reconciliações pós-queda do banco",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Logs de reconciliação"
+          }
+        }
+      }
+    },
+    "/api/v1/reports/access-logs": {
+      "get": {
+        "tags": [
+          "Relatórios & Auditoria (Gestor)"
+        ],
+        "summary": "Registro de acessos administrativos (conformidade LGPD)",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Logs de acesso"
+          }
+        }
+      }
+    },
+    "/api/v1/users": {
+      "get": {
+        "tags": [
+          "Administração & Contingência (Gestor)"
+        ],
+        "summary": "Lista atendentes e gestor",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Lista de usuários"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Administração & Contingência (Gestor)"
+        ],
+        "summary": "Cadastra novo Agente Atendente (AA)",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Atendente criado"
+          }
+        }
+      }
+    },
+    "/api/v1/desks": {
+      "get": {
+        "tags": [
+          "Administração & Contingência (Gestor)"
+        ],
+        "summary": "Lista guichês",
+        "responses": {
+          "200": {
+            "description": "Lista de guichês"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Administração & Contingência (Gestor)"
+        ],
+        "summary": "Cadastra novo guichê multifuncional",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Guichê criado"
+          }
+        }
+      }
+    },
+    "/api/v1/settings/shift": {
+      "patch": {
+        "tags": [
+          "Administração & Contingência (Gestor)"
+        ],
+        "summary": "Altera modo de expediente (simulated_open, real, simulated_closed com descarte da fila)",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Estado do expediente"
+          }
+        }
+      }
+    },
+    "/api/v1/settings/outage": {
+      "patch": {
+        "tags": [
+          "Administração & Contingência (Gestor)"
+        ],
+        "summary": "Ativa/desativa simulação de queda do banco para testes de Disaster Recovery",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Estado da simulação"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/backup": {
+      "post": {
+        "tags": [
+          "Administração & Contingência (Gestor)"
+        ],
+        "summary": "Executa backup sob demanda (binário SQLite/MySQL dump + snapshot JSON)",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Artefatos de backup gerados"
+          }
+        }
+      }
+    },
+    "/api/v1/simulation/run": {
+      "post": {
+        "tags": [
+          "Simulação (Gestor)"
+        ],
+        "summary": "Simula lote de N atendimentos com TM estatístico (SP/SE/SG) e ~5% de abandono",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "count": {
+                    "type": "integer",
+                    "default": 40
+                  },
+                  "seed": {
+                    "type": "integer",
+                    "nullable": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Resumo estatístico da simulação"
+          }
+        }
+      }
+    },
+    "/api/v1/simulation/concurrency-demo": {
+      "post": {
+        "tags": [
+          "Simulação (Gestor)"
+        ],
+        "summary": "Demonstração ao vivo de chamadas concorrentes simultâneas (zero duplicidade)",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "workers": {
+                    "type": "integer",
+                    "default": 4
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Resultado das atribuições concorrentes"
+          }
+        }
+      }
+    }
+  }
+}
