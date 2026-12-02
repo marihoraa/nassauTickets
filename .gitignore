@@ -33,3 +33,6 @@ backend/backups/*.json
 .idea/
 .DS_Store
 Thumbs.db
+
+.github
+.gitignore
